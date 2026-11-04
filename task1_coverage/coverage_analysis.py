@@ -42,12 +42,7 @@ def cos(a, b):
     return dot / (na * nb) if na and nb else 0.0
 
 def validate_batch(payload, batch, candidate_ids):
-    """Validate a complete judge batch before accepting any count or citation.
-
-    Model JSON is untrusted output. Every target must occur once and every
-    supportive match must name a candidate actually shown for that target.
-    Invalid output aborts the run rather than inventing a negative label.
-    """
+    """Reject incomplete batches and citations outside the shown candidates."""
     if not isinstance(payload, dict) or not isinstance(payload.get('results'), list):
         raise ValueError('Judge response must contain a results list')
     expected = {f'T{i}': i for i in batch}
