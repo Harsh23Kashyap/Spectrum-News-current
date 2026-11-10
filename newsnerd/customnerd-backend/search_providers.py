@@ -30,6 +30,14 @@ class Provider:
             self.last_call = time.time() + max(wait, 0)
         if wait > 0:
             time.sleep(wait)
+        # A concurrent request can open the breaker, remove a key, or fill the
+        # cache while this request is waiting for its reserved start time.
+        resumed_at = time.time()
+        if not self.available(resumed_at):
+            return [], "skipped"
+        hit = self.cache.get(key)
+        if hit and resumed_at - hit[0] < self.ttl:
+            return hit[1], "cached"
         try:
             items = self.fn(query, days=days) or []
             self.fails = 0
