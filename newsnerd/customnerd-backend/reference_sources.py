@@ -1,7 +1,8 @@
 """Window 2: free authoritative reference documents for historical context (encyclopedias, not news).
 Kept separate from extra_sources.py (window 1, current news). Every call is optional; failures return []."""
 import json, urllib.parse, urllib.request
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
+from source_deadlines import collect_ready
 
 UA = {"User-Agent": "newsnerd-reference/0.1"}
 
@@ -31,16 +32,16 @@ def internet_archive(query, limit=3):
     return [dict(title=x.get("title", ""), url="https://archive.org/details/" + x["identifier"], source="Internet Archive", kind="document", text=str(x.get("description", ""))[:500]) for x in d["response"]["docs"]]
 
 def fetch_reference(query, timeout=15):
-    jobs, out, errs = {}, [], {}
-    with ThreadPoolExecutor(max_workers=3) as ex:
+    jobs = {}
+    ex = ThreadPoolExecutor(max_workers=3)
+    try:
         for fn in (wikipedia, wikidata, internet_archive):
             jobs[ex.submit(fn, query)] = fn.__name__
-        try:
-            for fu in as_completed(jobs, timeout=timeout):
-                try: out += fu.result()
-                except Exception as e: errs[jobs[fu]] = type(e).__name__
-        except Exception:
-            errs["timeout"] = "some sources skipped"
+        out, errs = collect_ready(jobs, timeout)
+    finally:
+        for future in jobs:
+            future.cancel()
+        ex.shutdown(wait=False)
     seen, uniq = set(), []
     for a in out:
         if a["url"] and a["url"] not in seen: seen.add(a["url"]); uniq.append(a)
