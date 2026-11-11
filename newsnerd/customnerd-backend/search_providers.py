@@ -2,15 +2,43 @@
 Per provider: minimum spacing between calls, an in-memory cache, and a circuit breaker (opens after repeated failures or a 429,
 closes again after a cool-down). Authenticated providers (Brave, Tavily) are used only when their key is set in the environment."""
 import os, time, threading, json, urllib.parse, urllib.request
+from collections import OrderedDict
 
 _lock = threading.Lock()
 
 
 class Provider:
-    def __init__(self, name, fn, min_interval=1.0, ttl=600, fail_limit=3, cooldown=300, needs_key=None):
+    def __init__(self, name, fn, min_interval=1.0, ttl=600, fail_limit=3, cooldown=300, needs_key=None, cache_max_entries=256):
         self.name, self.fn, self.min_interval, self.ttl = name, fn, min_interval, ttl
         self.fail_limit, self.cooldown, self.needs_key = fail_limit, cooldown, needs_key
-        self.cache, self.fails, self.open_until, self.last_call = {}, 0, 0.0, 0.0
+        self.cache, self.fails, self.open_until, self.last_call = OrderedDict(), 0, 0.0, 0.0
+        self.cache_max_entries = max(0, int(cache_max_entries))
+        self._cache_lock = threading.Lock()
+
+    def _cache_hit(self, key, now):
+        with self._cache_lock:
+            self._prune_cache(now)
+            hit = self.cache.get(key)
+            if hit is not None:
+                self.cache.move_to_end(key)
+            return hit
+
+    def _prune_cache(self, now):
+        # Called only while holding _cache_lock. Hits do not renew TTL.
+        for key, (stored_at, _) in list(self.cache.items()):
+            if now - stored_at >= self.ttl:
+                del self.cache[key]
+
+    def _cache_store(self, key, items):
+        with self._cache_lock:
+            completed_at = time.time()
+            self._prune_cache(completed_at)
+            if self.cache_max_entries == 0 or self.ttl <= 0:
+                return
+            self.cache[key] = (completed_at, items)
+            self.cache.move_to_end(key)
+            while len(self.cache) > self.cache_max_entries:
+                self.cache.popitem(last=False)
 
     def available(self, now=None):
         now = now or time.time()
@@ -22,8 +50,8 @@ class Provider:
         if not self.available(now):
             return [], "skipped"
         key = (query, days)
-        hit = self.cache.get(key)
-        if hit and now - hit[0] < self.ttl:
+        hit = self._cache_hit(key, now)
+        if hit is not None:
             return hit[1], "cached"
         with _lock:
             wait = self.min_interval - (time.time() - self.last_call)
@@ -35,13 +63,13 @@ class Provider:
         resumed_at = time.time()
         if not self.available(resumed_at):
             return [], "skipped"
-        hit = self.cache.get(key)
-        if hit and resumed_at - hit[0] < self.ttl:
+        hit = self._cache_hit(key, resumed_at)
+        if hit is not None:
             return hit[1], "cached"
         try:
             items = self.fn(query, days=days) or []
             self.fails = 0
-            self.cache[key] = (now, items)
+            self._cache_store(key, items)
             return items, "ok"
         except Exception as e:
             self.fails += 1
