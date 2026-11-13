@@ -31,7 +31,8 @@ class T(unittest.TestCase):
         rl = dict(rt, mode="light"); calls.update(c=0, s=0)
         run_loop("q", rl, collect, synth, lambda a, i, x: a); self.assertEqual(calls["c"], 1)
     def test_sources(self):
-        self.assertEqual(len(dedupe([dict(url="http://a/x?1", title=""), dict(url="http://a/x?2", title="")])), 1)
+        self.assertEqual(len(dedupe([dict(url="http://a/x?id=1", title=""), dict(url="http://a/x?id=2", title="")])), 2)
+        self.assertEqual(len(dedupe([dict(url="http://a/x?id=1#top", title=""), dict(url="http://a/x?id=1#bottom", title="")])), 1)
         self.assertEqual(len(keyword_filter([dict(title="Okinawa marine", summary=""), dict(title="Cats", summary="")], "Okinawa marine arrest")), 1)
 class R(unittest.TestCase):
     def test_reference_failure_is_contained(self):
