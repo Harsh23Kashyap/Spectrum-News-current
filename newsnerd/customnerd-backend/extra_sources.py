@@ -92,7 +92,17 @@ def fetch_all(query, feeds, days=14, newsapi_key=None, timeout=20, heavy=True):
 def dedupe(items):
     seen, out = set(), []
     for a in items:
-        k = (a.get("url") or a.get("title", "")).split("?")[0].lower()
+        url = a.get("url")
+        if url:
+            try:
+                parts = urllib.parse.urlsplit(url)
+                # Queries may identify an article; paths and values are case-sensitive.
+                k = urllib.parse.urlunsplit((parts.scheme.lower(), parts.netloc.lower(),
+                                             parts.path, parts.query, ""))
+            except ValueError:
+                k = url.split("#", 1)[0]
+        else:
+            k = a.get("title", "").lower()
         if k and k not in seen: seen.add(k); out.append(a)
     return out
 
